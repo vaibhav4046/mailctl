@@ -64,13 +64,21 @@ class SilentServer(socketserver.ThreadingTCPServer):
     every command read, with the number of the connection it came on.
     ``pace`` is how long to wait before each untagged line of a SEARCH,
     and ``slow_move`` how long before a MOVE is answered at all.
-    ``hung_up`` is released as each silent connection ends.
+    ``hung_up`` is released as each silent connection ends. ``bye_on`` is a
+    command answered with BYE and a closed connection, on every one.
     """
 
     daemon_threads = True
 
     # ------------------------------------------------------------------------
-    def __init__(self, *silences, pace: float = 0.0, slow_move: float = 0.0):
+    def __init__(
+        self,
+        *silences,
+        pace: float = 0.0,
+        slow_move: float = 0.0,
+        bye_on: str | None = None,
+    ):
+        self.bye_on = bye_on
         self.silences = silences
         self.pace = pace
         self.slow_move = slow_move
@@ -123,6 +131,11 @@ class Conversation(socketserver.StreamRequestHandler):
 
             if silent_on == (command.decode(), seen[command]):
                 return self._hold(number)
+
+            if command.decode() == self.host.bye_on:
+                self.wfile.write(b"* BYE Disconnected for inactivity\r\n")
+
+                return None
 
             answers = ANSWERS.get(command, [])
 
@@ -179,8 +192,10 @@ def serve(monkeypatch):
     # server speaks no TLS, so the upgrade is left out.
     monkeypatch.setattr(IMAPClient, "starttls", lambda self: None)
 
-    def start(*silences, pace=0.0, slow_move=0.0, **timeouts):
-        server = SilentServer(*silences, pace=pace, slow_move=slow_move)
+    def start(*silences, pace=0.0, slow_move=0.0, bye_on=None, **timeouts):
+        server = SilentServer(
+            *silences, pace=pace, slow_move=slow_move, bye_on=bye_on
+        )
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
         waits = {
@@ -352,6 +367,18 @@ def test_a_server_that_accepts_and_never_greets_is_a_coded_error(serve):
     _, live, _ = serve(GREETING, read_timeout=HOLD * 2)
 
     with pytest.raises(MailctlError) as caught:
+        live.transport.search("INBOX", criteria())
+
+    assert caught.value.code == "connection_failed"
+
+
+# ----------------------------------------------------------------------------
+def test_a_server_that_hangs_up_at_login_did_not_refuse_the_password(serve):
+    """IMAPClient raises LoginError for this too: red if it is reported as
+    a failed authentication, which sends the user after their password."""
+    _, live, _ = serve(bye_on="LOGIN")
+
+    with pytest.raises(MailctlError, match="inactivity") as caught:
         live.transport.search("INBOX", criteria())
 
     assert caught.value.code == "connection_failed"

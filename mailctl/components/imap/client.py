@@ -312,6 +312,15 @@ class ImapSession:
                 unopened.pop_all()
 
         except LoginError as exc:
+            # IMAPClient raises this for any failure of LOGIN, a connection
+            # lost before the server answered included.
+            if connection_lost(exc):
+                raise ImapConnectionError(
+                    f"lost the connection to {where} while logging in -- "
+                    f"{exc}.",
+                    code="connection_failed",
+                ) from exc
+
             raise ImapAuthenticationError(
                 self.username, str(exc), code="auth_failed"
             ) from exc

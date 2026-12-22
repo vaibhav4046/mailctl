@@ -193,6 +193,12 @@ ENHANCEMENTS:
 
 BUG FIXES:
 
+* **A mail server that hangs up during login is no longer reported as
+  refusing the password.** A server that ended the connection instead of
+  answering `LOGIN` was reported as `auth_failed`, and the API then
+  dropped a prompted password. It is now `connection_failed`, saying the
+  connection was lost.
+
 * **`config test` and `server test` with no terminal no longer name the
   prompt as the password's source** ([#489]). Since [#485] a run with no
   terminal is never asked for a password, yet the two reports still said
